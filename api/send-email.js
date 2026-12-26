@@ -1,5 +1,9 @@
 import nodemailer from 'nodemailer';
 
+const ALLOWED_REVENUES = new Set(['<1cr', '1-5cr', '5-10cr', '10-25cr', '25cr+']);
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const MIN_FILL_TIME_MS = 2500;
+
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -9,9 +13,79 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function looksLikeRandomToken(value) {
+  const trimmed = value.trim();
+  if (/\s/.test(trimmed) || trimmed.length <= 12) return false;
+  const upperCount = (trimmed.match(/[A-Z]/g) || []).length;
+  return upperCount >= 4;
+}
+
+export function validateContactPayload(body) {
+  const { name, email, company, revenue, problem, website, elapsedMs } = body || {};
+
+  // Silent bot trap: honeypot filled or submitted unrealistically fast
+  if (website && String(website).trim().length > 0) {
+    return { isBot: true };
+  }
+  if (typeof elapsedMs !== 'number' || !Number.isFinite(elapsedMs) || elapsedMs < MIN_FILL_TIME_MS) {
+    return { isBot: true };
+  }
+
+  const clean = {
+    name: typeof name === 'string' ? name.trim() : '',
+    email: typeof email === 'string' ? email.trim() : '',
+    company: typeof company === 'string' ? company.trim() : '',
+    revenue: typeof revenue === 'string' ? revenue.trim() : '',
+    problem: typeof problem === 'string' ? problem.trim() : '',
+  };
+
+  if (!clean.name || !clean.email || !clean.company || !clean.revenue || !clean.problem) {
+    return { error: 'All fields are required.' };
+  }
+
+  if (clean.name.length < 2 || clean.name.length > 80 || !/[a-zA-Z]/.test(clean.name) || looksLikeRandomToken(clean.name)) {
+    return { error: 'Please enter a valid full name.' };
+  }
+
+  if (!EMAIL_REGEX.test(clean.email) || clean.email.length > 120) {
+    return { error: 'Please enter a valid email address.' };
+  }
+
+  if (clean.company.length < 2 || clean.company.length > 100 || !/[a-zA-Z]/.test(clean.company)) {
+    return { error: 'Please enter a valid company name.' };
+  }
+
+  if (!ALLOWED_REVENUES.has(clean.revenue)) {
+    return { error: 'Please select a valid annual revenue range.' };
+  }
+
+  if (clean.problem.length < 10 || /^\d+$/.test(clean.problem) || !/[a-zA-Z]{2,}/.test(clean.problem)) {
+    return { error: 'Please describe your business challenge in a few words.' };
+  }
+
+  return { data: clean };
+}
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  return (
+    origin === 'https://ahanaaura.com' ||
+    origin === 'https://www.ahanaaura.com' ||
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+  );
+}
+
 export default async function handler(req, res) {
-  // CORS
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  if (!isAllowedOrigin(origin)) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
@@ -19,11 +93,18 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   try {
-    const { name, email, company, revenue, problem } = req.body;
+    const validation = validateContactPayload(req.body);
 
-    if (!name || !email || !company || !revenue || !problem) {
-      return res.status(400).json({ error: 'All fields are required' });
+    if (validation.isBot) {
+      // Return 200 silently so automated bots do not retry or adapt
+      return res.status(200).json({ success: true, message: 'Email sent successfully' });
     }
+
+    if (validation.error) {
+      return res.status(400).json({ error: validation.error });
+    }
+
+    const { name, email, company, revenue, problem } = validation.data;
 
     const safe = {
       name: escapeHtml(name),

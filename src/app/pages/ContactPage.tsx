@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Mail, MapPin, Phone, Send, CheckCircle, Loader2, AlertCircle } from "lucide-react";
 
 export default function ContactPage() {
@@ -8,8 +8,10 @@ export default function ContactPage() {
     email: "",
     company: "",
     revenue: "",
-    problem: ""
+    problem: "",
+    website: ""
   });
+  const formLoadedAtRef = useRef<number>(Date.now());
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -30,7 +32,10 @@ export default function ContactPage() {
       const response = await fetch("/api/send-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          elapsedMs: Date.now() - formLoadedAtRef.current,
+        }),
       });
 
       const data = await response.json();
@@ -44,11 +49,12 @@ export default function ContactPage() {
       // Reset form after 5 seconds
       setTimeout(() => {
         setIsSubmitted(false);
-        setFormData({ name: "", email: "", company: "", revenue: "", problem: "" });
+        setFormData({ name: "", email: "", company: "", revenue: "", problem: "", website: "" });
+        formLoadedAtRef.current = Date.now();
       }, 5000);
     } catch (err: any) {
       console.error("Email send error:", err);
-      setError("Something went wrong. Please try again or email us directly at advisor@ahanaaura.com");
+      setError(err?.message || "Something went wrong. Please try again or email us directly at advisor@ahanaaura.com");
     } finally {
       setIsLoading(false);
     }
@@ -158,6 +164,23 @@ export default function ContactPage() {
               <div className="relative bg-gradient-to-br from-white/5 to-white/[0.02] backdrop-blur-sm border border-gray-800/50 rounded-3xl p-8 md:p-12">
                 {!isSubmitted ? (
                   <form onSubmit={handleSubmit} className="space-y-6">
+                    {/* Honeypot field — hidden from real users, traps automated bots */}
+                    <div
+                      aria-hidden="true"
+                      style={{ position: "absolute", left: "-9999px", width: 0, height: 0, overflow: "hidden" }}
+                    >
+                      <label htmlFor="website">Website</label>
+                      <input
+                        type="text"
+                        id="website"
+                        name="website"
+                        value={formData.website}
+                        onChange={handleChange}
+                        tabIndex={-1}
+                        autoComplete="off"
+                      />
+                    </div>
+
                     {/* Name */}
                     <div>
                       <label htmlFor="name" className="block text-white font-semibold mb-2">

@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react'
 
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
+import { validateContactPayload } from './api/send-email.js';
 dotenv.config();
 
 function figmaAssetResolver() {
@@ -47,8 +48,25 @@ function emailApiMiddleware() {
         
         req.on('end', async () => {
           try {
-            const data = JSON.parse(body);
-            
+            const payload = JSON.parse(body);
+            const validation = validateContactPayload(payload);
+
+            if (validation.isBot) {
+              res.setHeader('Content-Type', 'application/json');
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, message: 'Email sent successfully' }));
+              return;
+            }
+
+            if (validation.error) {
+              res.setHeader('Content-Type', 'application/json');
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: validation.error }));
+              return;
+            }
+
+            const data = validation.data;
+
             const transporter = nodemailer.createTransport({
               service: 'gmail',
               auth: {
